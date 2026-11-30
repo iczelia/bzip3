@@ -263,6 +263,21 @@ static void t_batch(void) {
         !exists(pa) && exists(pb), "a failed file fails the batch and stays");
   CHECK(xt_run(log, "-Bd \"%s\" \"%s\"", a, pb) == 1 && xt_file_contains(log, "unknown extension"),
         "a file without the extension fails the batch");
+  CHECK(xt_run(log, "-B --rm \"%s\" \"%s\"", b, a) == 1 && exists(b) && exists(pa) && !exists(a),
+        "an existing output does not stop the batch");
+  xt_unlink(b);
+  CHECK(xt_run(log, "-Bd t_suite-no-such-file.tmp.bz3 \"%s\"", pb) == 1 && xt_same_file(b, ob),
+        "a missing input does not stop the batch");
+  { const char * cut = xt_tmp("batch-cut"), * pcut = bz3_of(cut);
+    xt_unlink(b);
+    xt_spew(pcut, (const u8 *) "BZ3v1\1", 6);
+    CHECK(xt_run(log, "-Bd \"%s\" \"%s\"", pcut, pb) == 1 && !exists(cut) && xt_same_file(b, ob),
+          "a truncated header does not stop the batch");
+    xt_unlink(b);
+    d = xt_slurp(pb, &n);  if (d && n > 16) xt_spew(pcut, d, n - 5);  free(d);
+    CHECK(xt_run(log, "-Bd --rm \"%s\" \"%s\"", pcut, pb) == 1 && exists(pcut) && !exists(cut) &&
+          xt_same_file(b, ob) && !exists(pb), "a truncated block does not stop the batch");
+    xt_unlink(cut);  xt_unlink(pcut); }
   xt_unlink(a);  xt_unlink(b);  xt_unlink(pa);  xt_unlink(pb);  xt_unlink(log);
 }
 
