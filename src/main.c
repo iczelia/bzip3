@@ -254,7 +254,7 @@ static int pipe_stopped(pipeline * p) {
 static long long stage_fill(pipeline * p, void * data, sz n) {
   const sz got = bz3_in_read(p->in, data, n);
   if (p->in->failed) {
-    fail(&p->read_failure, 1, "read error: %s", strerror(errno));
+    fail(&p->read_failure, 0, "read error: %s", strerror(errno));
     return -1;
   }
   return (long long) got;
@@ -275,7 +275,7 @@ static int stage_read(pipeline * p, batch * b) {
     } else {
       got = stage_fill(p, header, 8);
       if (got != 8) {
-        if (got > 0) fail(&p->read_failure, 1, "the input is truncated");
+        if (got > 0) fail(&p->read_failure, 0, "the input is truncated");
         p->eof = 1;
         break;
       }
@@ -289,7 +289,7 @@ static int stage_read(pipeline * p, batch * b) {
       }
       got = stage_fill(p, b->buffers[n], (sz) b->sizes[n]);
       if (got != b->sizes[n]) {
-        if (got >= 0) fail(&p->read_failure, 1, "the input is truncated");
+        if (got >= 0) fail(&p->read_failure, 0, "the input is truncated");
         p->eof = 1;
         break;
       }
@@ -463,7 +463,7 @@ static int process(FILE * fin, FILE * out, int mode, i32 block_size, int jobs,
 
   memset(&p, 0, sizeof p);
   bz3_in_open(&in, fin);
-  if (in.failed) fatal("read error: %s", strerror(errno));
+  if (in.failed) { msg("bzip3: read error: %s\n", strerror(errno));  bz3_in_close(&in);  return 1; }
   p.in = &in;  p.out = out;  p.mode = mode;  p.enc = enc;
 
   if (enc) {
@@ -473,13 +473,13 @@ static int process(FILE * fin, FILE * out, int mode, i32 block_size, int jobs,
     p.n_out += 9;
   } else {
     const sz got = bz3_in_read(&in, header, 9);
-    if (in.failed) fatal("read error: %s", strerror(errno));
+    if (in.failed) { msg("bzip3: read error: %s\n", strerror(errno));  bz3_in_close(&in);  return 1; }
     if (got < 5 || memcmp(header, "BZ3v1", 5)) {
       msg("bzip3: %s: not a bzip3 file\n", shown);
       bz3_in_close(&in);
       return 1;
     }
-    if (got != 9) fatal("the input is truncated");
+    if (got != 9) { msg("bzip3: the input is truncated\n");  bz3_in_close(&in);  return 1; }
     block_size = (i32) rd32le(header + 5);
     if (block_size < BZ3_MIN_BLOCK || block_size > BZ3_MAX_BLOCK) {
       msg("bzip3: %s: invalid block size in the header\n", shown);
@@ -572,9 +572,9 @@ static int parse_number(const char * s, long max, long * value) {
 static FILE * open_input(const char * path) {
   FILE * f;
   if (!path) return stdin;
-  if (sys_is_dir(path)) fatal("%s is a directory", path);
+  if (sys_is_dir(path)) { msg("bzip3: %s is a directory\n", path);  return NULL; }
   f = sys_fopen(path, "rb");
-  if (!f) fatal("cannot open %s: %s", path, strerror(errno));
+  if (!f) { msg("bzip3: cannot open %s: %s\n", path, strerror(errno));  return NULL; }
   return f;
 }
 
@@ -586,11 +586,11 @@ static FILE * open_output(const char * path, int force, FILE * in, const bz3_met
   FILE * f;
   int fd;
   if (!path) return stdout;
-  if (sys_is_dir(path)) fatal("%s is a directory", path);
+  if (sys_is_dir(path)) { msg("bzip3: %s is a directory\n", path);  return NULL; }
 
 #ifdef _WIN32
   if (in != stdin && bz3_win_same_file(in, path))
-    fatal("%s is both input and output", path);
+    { msg("bzip3: %s is both input and output\n", path);  return NULL; }
 
   fd = bz3_win_create(path, force);
 #else
@@ -600,16 +600,20 @@ static FILE * open_output(const char * path, int force, FILE * in, const bz3_met
 
     if (have_si && si.st_ino && !stat(path, &so) && si.st_dev == so.st_dev &&
         si.st_ino == so.st_ino)
-      fatal("%s is both input and output", path);
+      { msg("bzip3: %s is both input and output\n", path);  return NULL; }
 
     fd = open(path, O_WRONLY | O_CREAT | O_BINARY | (force ? O_TRUNC : O_EXCL),
               perm); }
 #endif
   if (fd == -1 && errno == EEXIST && !force)
-    fatal("%s already exists; use -f to overwrite it", path);
+    { msg("bzip3: %s already exists; use -f to overwrite it\n", path);  return NULL; }
 
   f = fd == -1 ? NULL : fdopen(fd, "wb");
-  if (!f) fatal("cannot open %s: %s", path, strerror(errno));
+  if (!f) {
+    const int e = errno, reg = fd != -1 && !fstat(fd, &so) && S_ISREG(so.st_mode);
+    if (fd != -1) { close(fd);  if (reg) sys_remove(path); }
+    msg("bzip3: cannot open %s: %s\n", path, strerror(e));  return NULL;
+  }
   setvbuf(f, NULL, _IOFBF, BZ3_OUT_BUFFER);
 
   /*  Only regular files are cleaned up after a failure; never devices and the like.  */
@@ -646,9 +650,11 @@ static int do_one(const options * o, const char * in, const char * out) {
   if (out && !strcmp(out, "-")) out = NULL;
 
   fi = open_input(in);
+  if (!fi) return 1;
   memset(&meta, 0, sizeof meta);
   if (in) bz3_meta_get(&meta, fi);
   fo = o->mode != M_TEST ? open_output(out, o->force, fi, &meta) : NULL;
+  if (o->mode != M_TEST && !fo) { if (fi != stdin) fclose(fi);  return 1; }
 
   status = process(fi, fo, o->mode, o->block_size, o->jobs, o->verbose, in);
 
@@ -670,7 +676,7 @@ static int do_one(const options * o, const char * in, const char * out) {
 
   /*  The input is removed only once the output is complete and in a file.  */
   if (o->rm && in && out && o->mode != M_TEST && sys_remove(in))
-    fatal("cannot remove %s: %s", in, strerror(errno));
+    { msg("bzip3: cannot remove %s: %s\n", in, strerror(errno));  return 1; }
 
   return 0;
 }
