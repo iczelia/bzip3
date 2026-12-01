@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 
+if test $# -eq 0; then set -- -; fi
 for FILE
 do
   test $# -lt 2 ||
