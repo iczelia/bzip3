@@ -51,6 +51,20 @@ static void t_options(void) {
         "the limits of -b and -j are accepted");
   CHECK(xt_run(log, "a b c") == 1 && xt_file_contains(log, "too many files"),
         "three files need -B");
+  CHECK(xt_run(log, "-t \"%s\" \"%s\"", xt_fixture("plain.txt.bz3"), in) == 1 &&
+        xt_file_contains(log, "too many files"), "-t with two files needs -B");
+  { const char * out = xt_tmp("opt-out");
+    xt_unlink(out);
+    CHECK(xt_run(log, "-c \"%s\" \"%s\"", in, out) == 1 &&
+          xt_file_contains(log, "too many files") &&
+          !xt_file_contains(log, "BZ3v1") && !exists(out),
+          "-c with two files needs -B");
+    xt_spew(out, (const u8 *) "keep\n", 5);
+    CHECK(xt_run(log, "-cf \"%s\" \"%s\"", in, out) == 1 &&
+          xt_file_contains(log, "too many files") &&
+          !xt_file_contains(log, "BZ3v1") && xt_file_size(out) == 5,
+          "-cf with two files leaves the second untouched");
+    xt_unlink(out); }
   CHECK(xt_run(log, "-c t_suite-no-such-file.tmp") == 1 && xt_file_contains(log, "cannot open"),
         "a missing input fails");
   CHECK(xt_run(log, "-d \"%s\"", in) == 1 && xt_file_contains(log, "unknown extension"),
