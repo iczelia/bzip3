@@ -752,7 +752,7 @@ static int run(const yarg_result * r) {
 
   if (o.batch && r->pos_argc) status = do_batch(&o, r);
   else {
-    if (r->pos_argc > 2) {
+    if (r->pos_argc > (o.mode == M_TEST || o.to_stdout ? 1 : 2)) {
       msg("bzip3: too many files; use -B to process each of them\n");
       return 1;
     }
